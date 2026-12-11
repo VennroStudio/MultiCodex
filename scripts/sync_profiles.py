@@ -19,10 +19,12 @@ import tempfile
 import uuid
 
 from accounts import path_value, require_closed
-from migrate_local_projects import ROLLOUT_DIRS, ROLLOUT_ID, SETTINGS_DB, copy_database, read_db, read_index, sqlite_settings
 from sync_projects import PROJECT_ID_MAP, STATE_FILE
 
 
+ROLLOUT_DIRS = ("sessions", "archived_sessions")
+ROLLOUT_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+SETTINGS_DB = ".codex-global-state.sqlite"
 SYNC_MARKER = ".multicodex-sync-in-progress"
 ROLLOUT_NAME = re.compile(rf"rollout-.+-({ROLLOUT_ID})(?:_({ROLLOUT_ID}))?\.jsonl(?:\.zst)?")
 HISTORY_TABLES = ("thread_history_projection_state", "thread_turns", "thread_items", "thread_realtime_items")
@@ -58,6 +60,29 @@ def json_settings(home):
     if not isinstance(value, dict):
         raise ValueError(f"Некорректный формат {path}.")
     return value
+
+
+def read_db(path):
+    return closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True))
+
+
+def sqlite_settings(path):
+    with read_db(path) as db:
+        return {key: json.loads(value)
+                for key, value in db.execute("SELECT key,value FROM settings WHERE scope='global'")}
+
+
+def copy_database(source, target):
+    with read_db(source) as incoming, closing(sqlite3.connect(target)) as outgoing:
+        incoming.backup(outgoing)
+        outgoing.execute("PRAGMA journal_mode=DELETE")
+
+
+def read_index(home):
+    path = home / "session_index.jsonl"
+    if not path.is_file():
+        return {}
+    return {json.loads(line)["id"]: line for line in path.read_text().splitlines() if line}
 
 
 def query(db_path, sql, args=()):

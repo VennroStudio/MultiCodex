@@ -15,8 +15,6 @@ HELP = """MultiCodex
   make launch ACCOUNT=name          Открыть аккаунт
   make setup ACCOUNT=name           Первый запуск с отдельными данными
   make setup-shared ACCOUNT=name    Подключить общие инструкции и скиллы без запуска
-  make migrate-preview ACCOUNT=name DETACH_ROOT=path  Проверить разделение старых профилей
-  make migrate ACCOUNT=name DETACH_ROOT=path          Разделить старые профили
   make sync FROM=name TO=other       Скопировать все проекты и обновить их чаты
   make preview FROM=name TO=other    Предварительная проверка переноса
   make chats ACCOUNT=name            Показать чаты без проекта и их ID
@@ -24,7 +22,7 @@ HELP = """MultiCodex
   make status                       Показать настроенные аккаунты
 
 Аккаунты задаются в accounts.json, общие пути в .env.
-Перед setup, sync, sync-chat и migrate полностью выйди из ChatGPT через ⌘Q.
+Перед setup, sync и sync-chat полностью выйди из ChatGPT через ⌘Q.
 """
 
 
@@ -147,20 +145,18 @@ def prepare_shared_profiles(primary, profile):
 def main():
     parser = argparse.ArgumentParser(description="MultiCodex account launcher")
     parser.add_argument("action", choices=("help", "status", "launch", "setup", "setup-shared", "sync", "preview",
-                                           "chats", "sync-chat", "migrate", "migrate-preview"),
+                                           "chats", "sync-chat"),
                         nargs="?", default="help")
     parser.add_argument("--account")
     parser.add_argument("--from-account")
     parser.add_argument("--to-account")
-    parser.add_argument("--detach-root")
     parser.add_argument("--chat")
     args = parser.parse_args()
     if args.action == "help":
         print(HELP)
         return 0
     primary, accounts = load_accounts()
-    selected = [args.account] if args.action in ("launch", "setup", "setup-shared", "chats", "migrate",
-                                                "migrate-preview") else []
+    selected = [args.account] if args.action in ("launch", "setup", "setup-shared", "chats") else []
     if args.action in ("sync", "preview", "sync-chat"):
         selected = [args.from_account, args.to_account]
     for name in selected:
@@ -188,17 +184,6 @@ def main():
                 parser.error("Укажи CHAT с ID из make chats.")
             command.extend(["--chat", args.chat])
         if args.action in ("sync", "sync-chat"):
-            command.append("--apply")
-        return subprocess.call(command)
-
-    if args.action in ("migrate", "migrate-preview"):
-        if not args.detach_root:
-            parser.error("Укажи DETACH_ROOT с путём отвязываемой папки.")
-        command = [
-            sys.executable, str(PROJECT_DIR / "scripts/migrate_local_projects.py"),
-            "--account", args.account, "--detach-root", args.detach_root,
-        ]
-        if args.action == "migrate":
             command.append("--apply")
         return subprocess.call(command)
 

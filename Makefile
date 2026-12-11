@@ -1,10 +1,10 @@
 .DEFAULT_GOAL := help
 
 PROJECT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-export ACCOUNT FROM TO DETACH_ROOT CHAT
+export ACCOUNT FROM TO CHAT
 RUN = /bin/bash "$(PROJECT_DIR)/scripts/multicodex.sh"
 
-.PHONY: help status launch setup setup-shared sync preview chats sync-chat migrate migrate-preview
+.PHONY: help status launch setup setup-shared sync preview chats sync-chat
 
 help:
 	@$(RUN) help
@@ -23,6 +23,3 @@ chats:
 
 sync-chat:
 	@$(RUN) sync-chat --from-account "$$FROM" --to-account "$$TO" --chat "$$CHAT"
-
-migrate migrate-preview:
-	@$(RUN) $@ --account "$$ACCOUNT" --detach-root "$$DETACH_ROOT"

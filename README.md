@@ -15,12 +15,10 @@ cd /MultiCodex
 | `make preview FROM=main TO=personal` | Проверить синхронизацию без записи |
 | `make chats ACCOUNT=main` | Показать локальные чаты без проекта и их ID |
 | `make sync-chat FROM=main TO=personal CHAT=<id>` | Скопировать или обновить один чат без проекта по его ID |
-| `make migrate-preview ACCOUNT=personal DETACH_ROOT=/path` | Проверить разовый перенос из общей базы |
-| `make migrate ACCOUNT=personal DETACH_ROOT=/path` | Перенести проекты и привязанные локальные чаты и разделить профили |
 | `make status` | Показать аккаунты и пути |
 | `make help` | Показать команды |
 
-Перед `setup`, `sync`, `sync-chat` и `migrate` полностью выйди из ChatGPT через **⌘Q**.
+Перед `setup`, `sync` и `sync-chat` полностью выйди из ChatGPT через **⌘Q**.
 
 ## Новый аккаунт
 
@@ -38,9 +36,6 @@ cd /MultiCodex
 ```bash
 make launch ACCOUNT=client-one
 ```
-
-Для старого профиля с общей базой сначала проверь разовый перенос через `migrate-preview`.
-`migrate` переносит проекты и найденные локальные чаты с привязками к ним и сохраняет исходные данные в резервной копии. `DETACH_ROOT` задаёт папку, которую нужно отвязать.
 
 ## Общие инструкции и скиллы
 
