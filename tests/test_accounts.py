@@ -80,6 +80,7 @@ class SetupTests(unittest.TestCase):
         }
         self.addCleanup(patch.stopall)
         patch.dict(os.environ, self.environment).start()
+        patch.object(Path, "home", return_value=self.root).start()
 
     def setup_account(self, name="client-one"):
         calls = []
@@ -87,13 +88,14 @@ class SetupTests(unittest.TestCase):
 
         def call(command, **kwargs):
             calls.append(command)
+            self.assertNotIn("--symlink-history", command)
+            home = Path(command[command.index("--secondary-home") + 1])
+            self.assertEqual(kwargs["env"]["CODEX_SQLITE_HOME"], str(home))
             if "--no-launch" in command:
                 return real_call(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kwargs)
             # Inspect the launch boundary without starting a real desktop app.
-            home = Path(command[command.index("--secondary-home") + 1])
             self.assertTrue((home / STATE).is_file())
             self.assertFalse((home / STATE).is_symlink())
-            self.assertNotIn("--symlink-history", command)
             return 0
 
         with patch.object(accounts, "require_closed"), patch.object(
@@ -111,7 +113,7 @@ class SetupTests(unittest.TestCase):
         ), contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(str(ROOT / "scripts/sync_projects.py"), run_name="__main__")
 
-    def test_new_accounts_share_chats_but_keep_project_files_and_logins_separate(self):
+    def test_new_accounts_keep_chats_projects_and_logins_separate(self):
         self.setup_account()
         self.setup_account("client-two")
         other = self.root / ".codex-client-two"
@@ -119,20 +121,17 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(json.loads((home / STATE).read_bytes()), {})
             for relative in ["sessions", "archived_sessions", "attachments", "state_5.sqlite",
                              "state_5.sqlite-wal", "thread_history_1.sqlite"]:
-                self.assertTrue((home / relative).is_symlink())
-                self.assertEqual((home / relative).resolve(), (self.primary / relative).resolve())
+                self.assertFalse(os.path.lexists(home / relative))
             self.assertFalse((home / "auth.json").exists())
             self.assertFalse((home / "config.toml").exists())
-        self.sync(self.primary, self.secondary)
-        self.assertEqual(json.loads((self.secondary / STATE).read_bytes())["local-projects"],
-                         self.source["local-projects"])
-        self.assertEqual(json.loads((other / STATE).read_bytes()), {})
+        (self.secondary / "sessions").mkdir()
         (self.secondary / "sessions/test.jsonl").write_text("history from client-one\n")
-        self.assertEqual((other / "sessions/test.jsonl").read_text(), "history from client-one\n")
+        self.assertFalse((other / "sessions/test.jsonl").exists())
+        self.assertEqual((self.primary / "sessions/test.jsonl").read_text(), "test history\n")
 
     def test_repeated_setup_preserves_projects_auth_and_config(self):
         self.setup_account()
-        self.sync(self.primary, self.secondary)
+        (self.secondary / STATE).write_text(json.dumps(self.source))
         (self.secondary / "auth.json").write_text("secondary test credentials")
         (self.secondary / "config.toml").write_text("# secondary settings\n")
         before = {str(path): path.read_bytes() for home in [self.primary, self.secondary]
@@ -141,11 +140,54 @@ class SetupTests(unittest.TestCase):
         for path, content in before.items():
             self.assertEqual(Path(path).read_bytes(), content)
 
-    def test_legacy_project_symlink_is_detached_and_sync_works_both_ways(self):
+    def test_setup_shares_guidance_and_skills_without_seeding_plugins(self):
+        shared = self.root / ".agents"
+        shared.mkdir()
+        defaults = '[plugins."browser@openai-bundled"]\nenabled = true\n'
+        (shared / "multicodex-plugins.toml").write_text(defaults)
+        instructions = self.primary / "AGENTS.md"
+        instructions.write_text("Run the tests.")
+        skill = self.primary / "skills" / "example"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("Example")
+        (self.secondary / "rules").mkdir(parents=True)
+        (self.secondary / "rules" / "default.rules").write_text("# local approvals")
+
+        self.setup_account()
+        self.setup_account("client-two")
+        other = self.root / ".codex-client-two"
+        for home in (self.primary, self.secondary, other):
+            self.assertEqual((home / "AGENTS.md").resolve(), shared / "AGENTS.md")
+        for home in (self.secondary, other):
+            self.assertFalse(os.path.lexists(home / "config.toml"))
+        self.assertEqual((shared / "skills" / "example" / "SKILL.md").read_text(), "Example")
+        self.assertEqual((self.secondary / "rules" / "default.rules").read_text(), "# local approvals")
+        self.assertFalse((other / "rules").exists())
+
+    def test_shared_setup_refuses_to_replace_different_instructions(self):
+        self.secondary.mkdir()
+        (self.primary / "AGENTS.md").write_text("Primary instructions")
+        (self.secondary / "AGENTS.md").write_text("Secondary instructions")
+        with self.assertRaisesRegex(ValueError, "отличаются"):
+            accounts.prepare_shared_profiles(self.primary, self.secondary)
+        self.assertFalse((self.root / ".agents" / "AGENTS.md").exists())
+        self.assertEqual((self.secondary / "AGENTS.md").read_text(), "Secondary instructions")
+
+    def test_legacy_project_symlink_blocks_setup_and_launch(self):
         self.secondary.mkdir()
         (self.secondary / STATE).symlink_to(self.primary / STATE)
-        self.setup_account()
-        self.assertEqual(json.loads((self.secondary / STATE).read_bytes()), self.source)
+        for action in ("setup", "launch"):
+            with patch.object(sys, "argv", ["accounts.py", action, "--account", "client-one"]), patch.object(
+                accounts.subprocess, "call"
+            ) as call, self.assertRaisesRegex(ValueError, "подключены общие данные"):
+                accounts.main()
+            call.assert_not_called()
+        self.assertTrue((self.secondary / STATE).is_symlink())
+
+    def test_legacy_sync_still_works_both_ways_with_existing_shared_database(self):
+        self.secondary.mkdir()
+        (self.secondary / self.database.name).symlink_to(self.database)
+        (self.secondary / STATE).write_text(json.dumps(self.source))
         target = json.loads((self.secondary / STATE).read_bytes())
         target["local-projects"]["project-two"] = {"id": "project-two", "name": "Second"}
         (self.secondary / STATE).write_text(json.dumps(target))
@@ -155,7 +197,7 @@ class SetupTests(unittest.TestCase):
         for home in [self.primary, self.secondary]:
             self.assertIn("project-two", json.loads((home / STATE).read_bytes())["local-projects"])
 
-    def test_failed_history_setup_does_not_launch(self):
+    def test_failed_profile_setup_does_not_launch(self):
         with patch.object(accounts, "require_closed"), patch.object(
             accounts.subprocess, "call", return_value=2
         ) as call, patch.object(sys, "argv", ["accounts.py", "setup", "--account", "client-one"]):
